@@ -1,0 +1,22 @@
+# Private planning notes (not part of the repo)
+tasks/
+
+# Reference paper PDF (copyrighted, cited in the report instead)
+ressources/*.pdf
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
