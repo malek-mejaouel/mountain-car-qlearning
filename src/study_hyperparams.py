@@ -21,14 +21,33 @@ GRID: dict[str, list] = {
 }
 
 
+_DEFAULTS = Config()
+
+
 def _tag(param: str, value: float) -> str:
     return f"{param}_{value}"
+
+
+def _alias_baseline(tag: str) -> None:
+    """Copy baseline CSV rows under tag to skip re-running the default value."""
+    for suffix in ("train", "eval"):
+        src = RESULTS_DIR / f"baseline_{suffix}.csv"
+        dst = RESULTS_DIR / f"{tag}_{suffix}.csv"
+        if not src.exists() or dst.exists():
+            return
+        df = pd.read_csv(src)
+        df["tag"] = tag
+        df.to_csv(dst, index=False)
 
 
 def run_all() -> None:
     for param, values in GRID.items():
         for value in values:
-            run_seeds(Config(**{param: value}), TUNING_SEEDS, _tag(param, value))
+            tag = _tag(param, value)
+            if value == getattr(_DEFAULTS, param):
+                _alias_baseline(tag)
+            else:
+                run_seeds(Config(**{param: value}), TUNING_SEEDS, tag)
 
 
 def build_summary() -> pd.DataFrame:

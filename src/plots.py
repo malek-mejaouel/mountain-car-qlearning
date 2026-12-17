@@ -252,10 +252,11 @@ def main() -> None:
 
     # Hyperparameter comparison groups
     for param, values in GRID.items():
-        tags = [f"{param}_{v}" for v in values]
-        present = [t for t in tags if (RESULTS_DIR / f"{t}_train.csv").exists()]
+        pairs = [(f"{param}_{v}", str(v)) for v in values]
+        present = [(t, l) for t, l in pairs if (RESULTS_DIR / f"{t}_train.csv").exists()]
         if present:
-            compare_curves(present, [t.split("_", 1)[1] for t in present],
+            p_tags, p_labels = zip(*present)
+            compare_curves(list(p_tags), list(p_labels),
                            title=f"Effect of {param}",
                            filename=f"compare_{param}.png")
 
@@ -269,8 +270,9 @@ def main() -> None:
 
     hyperparam_bars()
     bins_tradeoff()
-    policy_heatmap()
-    visit_heatmap()
+    from src.final_eval import BEST_CONFIG
+    policy_heatmap(BEST_CONFIG)
+    visit_heatmap(BEST_CONFIG)
 
 
 if __name__ == "__main__":

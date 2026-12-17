@@ -190,3 +190,163 @@ tests/test_agent.py::test_same_seed_same_sequence          PASSED
 - **The tie-breaking bug.** A very common mistake in tabular Q-learning implementations.
   The all-zero init plus a deterministic argmax silently breaks exploration — the agent
   perpetually tries only action 0.  Every Q-implementation must randomise ties.
+
+---
+
+## Phase 4 – Training loop and decay schedules
+
+### What I must understand for the defense
+
+- **Bellman update (know the formula).** `Q(s,a) += alpha * (r + gamma * max_a' Q(s',a') - Q(s,a))`.
+  The term in brackets is the TD error: how wrong the current estimate is relative to the
+  bootstrapped target `r + gamma * max Q(s')`.
+- **Why only `terminated` stops bootstrapping.**  When the episode ends by time-out
+  (`truncated`), there is a true next state — the agent just ran out of budget.  Using
+  `terminated=False` in that case keeps the Bellman target well-defined and avoids
+  systematically underestimating terminal-adjacent Q-values.
+- **The decay schedule (ASSUMPTION label required).** The paper mentions a decay rate
+  but not the formula.  We use `max(floor, min(1.0, 1.0 - log10((ep+1)/decay)))`.
+  With `decay=100` the value is 1.0 for episodes 0–98, then declines, reaching `eps_min`
+  around episode 999.  This must be labelled as an assumption in the report.
+- **Same decay for alpha and epsilon.** Both use the identical schedule. This simplifies
+  the design and ties two hyperparameters to one `decay` knob.
+- **Reproducibility via per-episode seed.** `env.reset(seed=config.seed + episode)` gives
+  each episode the same initial condition regardless of run order, so results are exactly
+  reproducible.
+
+---
+
+## Phase 5 – Evaluation
+
+### What I must understand for the defense
+
+- **Why a separate evaluation pass?**  Training rewards are noisy (high epsilon, changing
+  Q-values).  A held-out greedy pass (epsilon=0, no Q-updates) measures the final policy
+  without that noise.
+- **Seed separation.** Training uses `seed + episode` (small integers); evaluation uses
+  `seed_offset + i` (10 000+).  This ensures the 100 evaluation episodes never overlap
+  with training episodes, so the agent cannot have "memorised" those initial positions.
+- **success_rate = terminated / 100.**  Only a `terminated` flag (position >= 0.5) counts
+  as a success.  `truncated` (200 steps) is failure.
+- **mean_steps_on_success.**  Average episode length among successful episodes only.
+  A well-trained agent reaches the flag in about 110 steps, hence the -110 threshold.
+
+---
+
+## Phase 6 – End-to-end pipeline
+
+### What I must understand for the defense
+
+- **What `run()` returns.** `train_rewards` (all training episodes), `eval` (the 100-episode
+  greedy summary), `train_seconds`, `visited_fraction`, `q_checksum`.
+- **visited_fraction.** `count_nonzero(Q) / Q.size`.  A cell stays zero only if that
+  (state, action) pair was never updated.  Low fraction → the agent mostly stayed in a
+  small region of state space.
+- **q_checksum.** `sum(Q)`.  Used in reproducibility tests to verify that two runs with
+  different seeds genuinely diverge (without shipping the whole Q-array).
+- **Why env.close()?**  Gymnasium environments hold file handles and display resources.
+  Closing after each pipeline run prevents leaks when running hundreds of seeds.
+
+---
+
+## Phase 7 – Multi-seed experiments and CSV persistence
+
+### What I must understand for the defense
+
+- **Why multiple seeds?**  Q-learning is stochastic; a single run could be unusually good
+  or bad.  Running 5 seeds gives a mean ± std that shows how reliable the result is.
+- **Resume-safety.**  `_load_done()` reads completed `(tag, seed)` pairs from the eval CSV
+  before starting.  Any seed already present is skipped, so an interrupted run can be
+  restarted without duplicating data.
+- **TUNING_SEEDS vs FINAL_SEEDS.**  Seeds 0–4 are used throughout Phase 8 and 9 to pick
+  the best config.  Seeds 100–109 are held out and only used in Phase 11.  Keeping them
+  separate prevents the final evaluation from being contaminated by choices made while
+  looking at TUNING_SEEDS results.
+- **CSV schema.** Each row in `*_train.csv` is one (tag, seed, episode, reward) record.
+  `*_eval.csv` has one row per seed with aggregated eval statistics.  Both include all
+  Config fields so any row is self-describing.
+
+---
+
+## Phase 8 – Hyperparameter study
+
+### What I must understand for the defense
+
+- **OVAT design (one variable at a time).**  We vary one hyperparameter across its grid
+  while holding all others at the Config() default.  Simple and cheap; not a full factorial
+  search.  Limitation: cannot detect interactions between parameters.
+- **Parameters and their roles.**
+  - `alpha_min`: floor of the learning rate.  Too high → noisy updates, never converges.
+    Too low → barely learns from later experience.
+  - `gamma`: discount factor.  Close to 1 → values distant future rewards; close to 0 →
+    myopic.  MountainCar needs high gamma because the reward is sparse and reaching the
+    flag takes many steps.
+  - `eps_min`: minimum exploration rate.  A small positive value keeps the policy slightly
+    stochastic so the agent can recover from bad states.
+  - `decay`: controls the episode at which epsilon/alpha start declining.  Too fast (small
+    decay) → agent exploits before it has learned anything.
+- **Baseline aliasing.**  The default Config() value for each parameter (e.g. alpha_min=0.1)
+  is already run as the "baseline" experiment.  `_alias_baseline()` copies those CSV rows
+  under the hyperparameter tag so we don't re-run 5 × 5 000 episodes needlessly.
+
+---
+
+## Phase 9 – Discretization study (original contribution)
+
+### What I must understand for the defense
+
+- **What we vary.**  `n_bins` ∈ {8, 10, 15, 20, 30, 40, 60}, holding all hyperparameters
+  at defaults.  For 30/40/60 we also run 15 000 episodes to test whether more time
+  compensates for the sparser coverage.
+- **The aliasing vs sparse-coverage tradeoff.**
+  - Too few bins (e.g. 8): many physically different states map to the same bin; the agent
+    cannot distinguish them and cannot learn a precise policy.
+  - Too many bins (e.g. 60): 60×60×3 = 10 800 entries, most never visited in 5 000 episodes.
+    Q-values stay near zero for most of the table; `visited_fraction` drops sharply.
+- **convergence_episode.**  First episode i where the 100-episode moving average of training
+  reward reaches −110.  `convergence_seeds` ("3/5") shows how consistently the agent
+  converges — a bin count where only 2/5 seeds converge is not reliably good.
+- **Why this is the original contribution.**  The paper uses n_bins=12 without exploring
+  alternatives.  Systematically scanning n_bins and reporting the aliasing/sparsity
+  tradeoff is new analysis not found in the reference paper.
+
+---
+
+## Phase 10 – Plots
+
+### What I must understand for the defense
+
+- **100-episode moving average.**  Raw episode rewards are noisy.  A rolling mean of the
+  last 100 episodes smooths out variance and shows the learning trend clearly.
+- **policy_heatmap.**  X-axis = position bin centers, Y-axis = velocity bin centers.
+  Color = greedy action (0=left, 1=none, 2=right).  A well-trained agent should show a
+  clear pattern: push left when velocity is negative (build momentum left), push right
+  when velocity is positive (commit to right hill).
+- **visit_heatmap.**  Log-scale visit counts (log(1+visits)) because the agent spends
+  orders-of-magnitude more time near the bottom of the valley than near the flag.
+  Linear scale would render most cells invisibly small.
+- **Matplotlib Agg backend.**  `matplotlib.use("Agg")` forces headless rendering — no
+  display is needed or opened.  Required in headless environments (CI, servers).
+- **Figures use BEST_CONFIG.**  After Phase 11, heatmaps use the BEST_CONFIG chosen from
+  Phase 8/9, so the visualised policy matches the best-performing hyperparameters.
+
+---
+
+## Phase 11 – Final evaluation
+
+### What I must understand for the defense
+
+- **Why held-out seeds?**  Seeds 0–4 influenced our choice of hyperparameters and n_bins.
+  Reporting numbers from those seeds would overfit to the tuning set.  Seeds 100–109 were
+  never seen before, so their results are an honest estimate of generalisation.
+- **What we compare.**
+  - Our best config: chosen from Phase 8/9 results (10 seeds, mean ± std, convergence rate).
+  - Paper-like config: alpha_min=0.008, n_bins=12, matching Section III of the reference.
+  - Paper (single run): reported value of −108 from one run.
+- **How to discuss the paper comparison.**  The paper reports a single run; we report a
+  mean over 10 seeds with a standard deviation.  Our number may differ from −108 because:
+  (1) the exact schedule formula is an assumption; (2) our n_bins and alpha may differ;
+  (3) one run is not statistically representative.
+- **Conv. seeds column.**  "7/10" means 7 of the 10 seeds reached the −110 moving average
+  threshold during training.  Seeds that never converge pull the mean down — this column
+  explains why a good eval_mean coexists with high variance.

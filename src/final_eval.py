@@ -46,6 +46,7 @@ def _load_summary(tag: str) -> dict:
     eval_df = eval_df[eval_df["tag"] == tag]
     train_path = RESULTS_DIR / f"{tag}_train.csv"
     conv_eps: list[int] = []
+    n_total = len(eval_df)
     if train_path.exists():
         train_df = pd.read_csv(train_path)
         train_df = train_df[train_df["tag"] == tag]
@@ -58,6 +59,7 @@ def _load_summary(tag: str) -> dict:
         "eval_std": round(eval_df["eval_mean"].std(), 2),
         "success_rate": round(eval_df["success_rate"].mean(), 3),
         "convergence_episode": int(round(sum(conv_eps) / len(conv_eps))) if conv_eps else None,
+        "convergence_seeds": f"{len(conv_eps)}/{n_total}",
         "train_seconds_mean": round(eval_df["train_seconds"].mean(), 1),
     }
 
@@ -74,15 +76,15 @@ def main() -> None:
     rows = [
         ("Our best config",
          best["eval_mean"], best["eval_std"], best["success_rate"],
-         best["convergence_episode"], best["train_seconds_mean"]),
+         best["convergence_episode"], best["convergence_seeds"], best["train_seconds_mean"]),
         ("Paper-like config",
          paper["eval_mean"], paper["eval_std"], paper["success_rate"],
-         paper["convergence_episode"], paper["train_seconds_mean"]),
-        ("Paper (single run)", -108, "—", "—", "—", "—"),
+         paper["convergence_episode"], paper["convergence_seeds"], paper["train_seconds_mean"]),
+        ("Paper (single run)", -108, "—", "—", "—", "—", "—"),
     ]
     df = pd.DataFrame(rows, columns=[
         "Config", "Eval mean", "Eval std", "Success rate",
-        "Convergence ep.", "Train time (s)"
+        "Convergence ep.", "Conv. seeds", "Train time (s)"
     ])
     print("\n" + df.to_string(index=False))
 

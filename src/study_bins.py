@@ -51,6 +51,7 @@ def _add_row(rows: list[dict], n_bins: int, long: bool) -> None:
     eval_df = eval_df[eval_df["tag"] == tag]
 
     conv_eps: list[int] = []
+    n_total = len(eval_df)
     if train_path.exists():
         train_df = pd.read_csv(train_path)
         train_df = train_df[train_df["tag"] == tag]
@@ -70,6 +71,7 @@ def _add_row(rows: list[dict], n_bins: int, long: bool) -> None:
         "visited_fraction_mean": round(eval_df["visited_fraction"].mean(), 3),
         "train_seconds_mean": round(eval_df["train_seconds"].mean(), 1),
         "convergence_episode_mean": round(float(np.mean(conv_eps)), 0) if conv_eps else None,
+        "convergence_seeds": f"{len(conv_eps)}/{n_total}",
     })
 
 
