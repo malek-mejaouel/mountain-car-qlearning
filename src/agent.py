@@ -34,6 +34,20 @@ class QAgent:
         """Pure greedy action (epsilon = 0) with random tie-breaking."""
         return self._argmax_tiebreak(self.q[state])
 
+    def update(
+        self,
+        state: tuple[int, int],
+        action: int,
+        reward: float,
+        next_state: tuple[int, int],
+        terminated: bool,
+        alpha: float,
+        gamma: float,
+    ) -> None:
+        """Bellman update. Only `terminated` stops bootstrapping; `truncated` does not."""
+        target = reward if terminated else reward + gamma * float(np.max(self.q[next_state]))
+        self.q[state][action] += alpha * (target - self.q[state][action])
+
     def _argmax_tiebreak(self, values: np.ndarray) -> int:
         """Argmax with uniform random tie-breaking among all maximum-valued actions."""
         candidates = np.flatnonzero(values == np.max(values))
