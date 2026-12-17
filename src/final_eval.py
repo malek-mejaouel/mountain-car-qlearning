@@ -14,19 +14,19 @@ import pandas as pd
 
 from src.config import Config
 from src.experiments import run_seeds, FINAL_SEEDS, RESULTS_DIR
-from src.study_bins import convergence_episode
+from src.study_bins import convergence_stats
 
 # ── Chosen config ─────────────────────────────────────────────────────────────
-# TODO: replace with values chosen after reviewing Phase 8 & 9 results.
-# Each value should be justified with a one-line comment referencing the study.
+# Chosen after reviewing results/hyperparam_summary.csv and results/bins_summary.csv
+# (tuning seeds 0-4). Each value is justified by the study that supports it.
 BEST_CONFIG = Config(
-    alpha_min=0.1,    # baseline default; update after hyperparam study
-    gamma=0.99,       # baseline default; update after hyperparam study
-    eps_min=0.01,     # baseline default; update after hyperparam study
-    decay=100.0,      # baseline default; update after hyperparam study
-    n_bins=20,        # baseline default; update after bins study
-    episodes=5000,
-    seed=0,
+    alpha_min=0.1,    # best of [0.008..0.3] in hyperparam study (-154.7); 0.008 too slow in 5k eps
+    gamma=0.99,       # best; low gamma (0.55) can't value a reward ~100 steps away (-180.9)
+    eps_min=0.01,     # best, but 0.001/0.1 within noise (+/-20 across seeds)
+    decay=100.0,      # best; differences across decay values mostly within noise
+    n_bins=30,        # bins study: best at 15k episodes (-128.5 +/- 6.6 vs -143.6 for 20 bins)
+    episodes=15000,   # larger tables need more experience; 30 bins fails at 5k (-188.8)
+    seed=0,           # overridden by FINAL_SEEDS 100-109
 )
 
 # Paper-like config — from Section III of the reference paper
@@ -44,22 +44,14 @@ PAPER_CONFIG = Config(
 def _load_summary(tag: str) -> dict:
     eval_df = pd.read_csv(RESULTS_DIR / f"{tag}_eval.csv")
     eval_df = eval_df[eval_df["tag"] == tag]
-    train_path = RESULTS_DIR / f"{tag}_train.csv"
-    conv_eps: list[int] = []
     n_total = len(eval_df)
-    if train_path.exists():
-        train_df = pd.read_csv(train_path)
-        train_df = train_df[train_df["tag"] == tag]
-        for _, grp in train_df.groupby("seed"):
-            ep = convergence_episode(grp.sort_values("episode")["reward"].tolist())
-            if ep is not None:
-                conv_eps.append(ep)
+    train_df = pd.read_csv(RESULTS_DIR / f"{tag}_train.csv")
+    conv = convergence_stats(train_df[train_df["tag"] == tag], n_total)
     return {
         "eval_mean": round(eval_df["eval_mean"].mean(), 2),
         "eval_std": round(eval_df["eval_mean"].std(), 2),
         "success_rate": round(eval_df["success_rate"].mean(), 3),
-        "convergence_episode": int(round(sum(conv_eps) / len(conv_eps))) if conv_eps else None,
-        "convergence_seeds": f"{len(conv_eps)}/{n_total}",
+        **conv,
         "train_seconds_mean": round(eval_df["train_seconds"].mean(), 1),
     }
 
@@ -76,15 +68,17 @@ def main() -> None:
     rows = [
         ("Our best config",
          best["eval_mean"], best["eval_std"], best["success_rate"],
-         best["convergence_episode"], best["convergence_seeds"], best["train_seconds_mean"]),
+         best["reliable_episode_mean"], best["reliable_seeds"],
+         best["convergence_episode_mean"], best["convergence_seeds"], best["train_seconds_mean"]),
         ("Paper-like config",
          paper["eval_mean"], paper["eval_std"], paper["success_rate"],
-         paper["convergence_episode"], paper["convergence_seeds"], paper["train_seconds_mean"]),
-        ("Paper (single run)", -108, "—", "—", "—", "—", "—"),
+         paper["reliable_episode_mean"], paper["reliable_seeds"],
+         paper["convergence_episode_mean"], paper["convergence_seeds"], paper["train_seconds_mean"]),
+        ("Paper (single run)", -108, "—", "—", "—", "—", "—", "—", "—"),
     ]
     df = pd.DataFrame(rows, columns=[
         "Config", "Eval mean", "Eval std", "Success rate",
-        "Convergence ep.", "Conv. seeds", "Train time (s)"
+        "90%-success ep.", "90% seeds", "-110 MA ep.", "-110 seeds", "Train time (s)"
     ])
     print("\n" + df.to_string(index=False))
 

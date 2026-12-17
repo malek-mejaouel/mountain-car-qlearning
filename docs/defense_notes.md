@@ -350,3 +350,21 @@ tests/test_agent.py::test_same_seed_same_sequence          PASSED
 - **Conv. seeds column.**  "7/10" means 7 of the 10 seeds reached the −110 moving average
   threshold during training.  Seeds that never converge pull the mean down — this column
   explains why a good eval_mean coexists with high variance.
+
+## Convergence metric (added after Phase 9)
+
+- **Two definitions are reported.** (1) First episode where the 100-episode moving average of training
+  reward reaches -110. (2) "Reliable success": first episode where at least 90% of the last 100 training
+  episodes reached the flag.
+- **Why two.** No configuration reaches -110 *during training* (exploration and the decaying learning
+  rate keep training scores below evaluation scores), so definition (1) gives "0/5" everywhere and
+  says nothing. Definition (2) measures *when the agent learned to solve the task reliably*, and
+  matches the success-rate metric. Both are reported, so nothing is hidden.
+- **How success is read.** From training reward: > -200 means the episode terminated before the limit.
+  Reaching the flag on exactly step 200 also scores -200 and counts as a failure, so the measure is
+  slightly conservative.
+- **Sanity check.** `bins_20` and `bins_20_long` give the same reliable-success episode: same seed, same
+  schedule, so the first 5000 episodes are identical. The longer run only adds episodes after them.
+- **Training vs evaluation gap.** `bins_8` reaches 90% training success on 1/5 seeds but scores 0% in
+  greedy evaluation. With coarse bins, the greedy policy can loop forever inside an aliased state;
+  during training, the small exploration rate randomly breaks those loops.

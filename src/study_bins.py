@@ -14,7 +14,7 @@ from src.config import Config
 from src.experiments import run_seeds, TUNING_SEEDS, RESULTS_DIR
 
 BINS_SHORT: list[int] = [8, 10, 15, 20, 30, 40, 60]   # 5 000 episodes each
-BINS_LONG: list[int] = [30, 40, 60]                    # 15 000 episodes
+BINS_LONG: list[int] = [20, 30, 40, 60]                    # 15 000 episodes
 
 
 def _tag(n_bins: int, long: bool = False) -> str:
@@ -31,6 +31,51 @@ def convergence_episode(
         if float(np.mean(rewards[i - window + 1 : i + 1])) >= threshold:
             return i
     return None
+
+
+def reliable_success_episode(
+    rewards: list[float],
+    rate: float = 0.9,
+    window: int = 100,
+) -> int | None:
+    """First episode at which >= `rate` of the last `window` episodes reached the flag.
+
+    Success is read from the training reward: reward > -200 means the episode
+    terminated before the 200-step limit. (An episode that reaches the flag on
+    exactly step 200 also scores -200 and is counted as a failure; this edge
+    case is rare and only makes the measure slightly conservative.)
+    """
+    success = np.asarray(rewards, dtype=float) > -200.0
+    if len(success) < window:
+        return None
+    rolling = np.convolve(success, np.ones(window), mode="valid") / window
+    hits = np.flatnonzero(rolling >= rate)
+    return int(hits[0] + window - 1) if hits.size else None
+
+
+def convergence_stats(train_df: pd.DataFrame, n_total: int) -> dict:
+    """Both convergence measures for one tag's training CSV (one row per episode per seed).
+
+    - threshold: first episode where the 100-ep moving average reaches -110
+    - reliable:  first episode where >= 90% of the last 100 episodes succeeded
+    Means are over the seeds that converged; the "x/n" counts say how many did.
+    """
+    thr: list[int] = []
+    rel: list[int] = []
+    for _, grp in train_df.groupby("seed"):
+        r = grp.sort_values("episode")["reward"].tolist()
+        if (ep := convergence_episode(r)) is not None:
+            thr.append(ep)
+        if (ep := reliable_success_episode(r)) is not None:
+            rel.append(ep)
+    mean = lambda xs: int(round(float(np.mean(xs)))) if xs else None
+    return {
+        "convergence_episode_mean": mean(thr),
+        "convergence_seeds": f"{len(thr)}/{n_total}",
+        "reliable_episode_mean": mean(rel),
+        "reliable_episode_std": round(float(np.std(rel)), 0) if rel else None,
+        "reliable_seeds": f"{len(rel)}/{n_total}",
+    }
 
 
 def run_all() -> None:
@@ -50,15 +95,13 @@ def _add_row(rows: list[dict], n_bins: int, long: bool) -> None:
     eval_df = pd.read_csv(eval_path)
     eval_df = eval_df[eval_df["tag"] == tag]
 
-    conv_eps: list[int] = []
     n_total = len(eval_df)
+    conv = {"convergence_episode_mean": None, "convergence_seeds": f"0/{n_total}",
+            "reliable_episode_mean": None, "reliable_episode_std": None,
+            "reliable_seeds": f"0/{n_total}"}
     if train_path.exists():
         train_df = pd.read_csv(train_path)
-        train_df = train_df[train_df["tag"] == tag]
-        for _, grp in train_df.groupby("seed"):
-            ep = convergence_episode(grp.sort_values("episode")["reward"].tolist())
-            if ep is not None:
-                conv_eps.append(ep)
+        conv = convergence_stats(train_df[train_df["tag"] == tag], n_total)
 
     rows.append({
         "tag": tag,
@@ -70,8 +113,7 @@ def _add_row(rows: list[dict], n_bins: int, long: bool) -> None:
         "success_rate": round(eval_df["success_rate"].mean(), 3),
         "visited_fraction_mean": round(eval_df["visited_fraction"].mean(), 3),
         "train_seconds_mean": round(eval_df["train_seconds"].mean(), 1),
-        "convergence_episode_mean": round(float(np.mean(conv_eps)), 0) if conv_eps else None,
-        "convergence_seeds": f"{len(conv_eps)}/{n_total}",
+        **conv,
     })
 
 
