@@ -102,3 +102,91 @@ tests/test_discretize.py::test_output_is_tuple_of_python_ints PASSED
 - **n_bins tradeoff.** Too few bins → many states look identical (aliasing); too many bins →
   the agent rarely visits each state, so Q-values stay near zero (sparse coverage).
   Studying this tradeoff is our original contribution (Phase 9).
+
+---
+
+## Phase 3 – Q-table and epsilon-greedy action selection
+
+### Concept (plain language)
+
+The Q-table is a 3-D numpy array `Q[pos_bin, vel_bin, action]` — one number per
+(state, action) pair.  It stores the agent's current estimate of the expected
+cumulative reward from that state if it takes that action and follows its policy
+afterwards.  It is initialised to **zero**, which is *optimistic*: every true
+return is negative (at least −200), so a fresh entry of 0 looks attractive and
+encourages the agent to visit every (state, action) pair at least once.
+
+**Epsilon-greedy selection**
+- With probability ε → random action (**explore**)
+- With probability 1−ε → `argmax Q[state]` (**exploit**)
+
+As training proceeds ε is decayed so the agent gradually exploits rather than
+explores.
+
+### Why random tie-breaking matters
+
+Before any update, every Q-row is `[0.0, 0.0, 0.0]`.  `numpy.argmax` always
+resolves ties to the **lowest index** (action 0 = push left).  Without
+tie-breaking the agent would never try actions 1 or 2 during the initial
+exploration phase, heavily biasing learning.  `np.flatnonzero(values == max_val)`
+collects all tied-maximum indices and `rng.choice(candidates)` picks one
+uniformly.
+
+### Q-table size
+
+| n_bins | shape | entries |
+|--------|-------|---------|
+| 10 | 10×10×3 | 300 |
+| 20 | 20×20×3 | 1 200 |
+| 40 | 40×40×3 | 4 800 |
+
+All fit in kilobytes — this is why tabular Q-learning trains in seconds.
+
+### Code walkthrough (`src/agent.py`)
+
+| Element | Why |
+|---|---|
+| `np.zeros((n, n, n_actions))` | Optimistic init — 0 > any real return, so unexplored states always look worth trying |
+| `np.random.default_rng(seed)` | Isolated RNG — independent of numpy global state, deterministic per seed |
+| `self.rng.random() < epsilon` | Single float draw decides explore vs exploit |
+| `np.flatnonzero(values == np.max(values))` | Collects all tied-max indices |
+| `self.rng.choice(candidates)` | Uniform draw among tied actions |
+
+### Commands to run
+
+```
+python -m pytest tests/test_agent.py -v
+```
+
+To run the full suite (Phases 2 + 3 together):
+```
+python -m pytest tests/ -v
+```
+
+### Expected output
+
+```
+tests/test_agent.py::test_q_table_shape                    PASSED
+tests/test_agent.py::test_q_table_initial_zeros            PASSED
+tests/test_agent.py::test_epsilon_zero_returns_argmax      PASSED
+tests/test_agent.py::test_epsilon_one_all_actions_seen     PASSED
+tests/test_agent.py::test_tiebreak_greedy_all_zero         PASSED
+tests/test_agent.py::test_same_seed_same_sequence          PASSED
+
+6 passed in ~0.2 s   (15 passed total with Phase 2 tests)
+```
+
+### What I must understand for the defense
+
+- **What Q(s,a) represents.** Expected total reward from state s, taking action a,
+  then following the current policy.  At the start (all zeros) the agent has no
+  knowledge.  Over training, entries converge toward true values.
+- **Why epsilon-greedy and not pure greedy?** A purely greedy agent stops exploring
+  the moment one action looks slightly better, potentially missing much better paths
+  that need multiple steps to discover (like building momentum in MountainCar).
+- **Why decay epsilon?** Early: explore freely to discover the flag.  Late: exploit
+  the learned policy.  Too fast → agent never learns enough.  Too slow → agent keeps
+  making random moves instead of converging.
+- **The tie-breaking bug.** A very common mistake in tabular Q-learning implementations.
+  The all-zero init plus a deterministic argmax silently breaks exploration — the agent
+  perpetually tries only action 0.  Every Q-implementation must randomise ties.
